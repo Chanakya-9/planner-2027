@@ -3596,6 +3596,13 @@
             .hcell.on {
                 background: var(--ice);
             }
+.hcell.lv1 { background: #d6ebff; }
+.hcell.lv2 { background: #93c5fd; }
+.hcell.lv3 { background: #4f8ff7; }
+.hcell.lv4 { background: #1d4ed8; }
+.hcell.picked { box-shadow: 0 0 0 2px #fff; }
+.hnum { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }
+.hnum input { width: 6rem; flex: 1 1 5rem; max-width: 14rem; }
             .hcell.now {
                 outline: 1.5px solid var(--lamp);
                 outline-offset: 1px;
@@ -5561,6 +5568,24 @@
         >
 
         <script>
+function habitCountOn(hb, d) {
+    return (hb.counts && hb.counts[d]) || (hb.log[d] ? hb.target : 0);
+}
+function setHabitCount(hb, d, n) {
+    n = Math.max(0, Math.min(Math.round(+n || 0), 100000));
+    hb.counts = hb.counts || {};
+    if (n) hb.counts[d] = n;
+    else delete hb.counts[d];
+    if (n >= hb.target) hb.log[d] = 1;
+    else delete hb.log[d];
+}
+/* 1-3 for part of the target, 4 once it is reached */
+function habitLevel(n, target) {
+    if (!n) return 0;
+    return n >= target ? 4 : Math.max(1, Math.ceil((n / target) * 3));
+}
+</script>
+<script>
             /* Dates, repeats and streaks. Plain date strings (YYYY-MM-DD) and minutes since
    midnight, so clock changes can never shift a day. Runs in the browser and in Node. */
             (function (root, factory) {
@@ -13767,6 +13792,11 @@
                                 log: dateMap(h.log, function (v) {
                                     return v ? 1 : null;
                                 }),
+target: h.target > 0 ? Math.min(Math.round(h.target), 100000) : 0,
+unit: str(h.unit || "", 20),
+counts: dateMap(h.counts, function (v) {
+    return v > 0 ? Math.min(Math.round(v), 100000) : null;
+}),
                             };
                         });
                     b.goals = arr(d.goals)
@@ -16603,12 +16633,19 @@
                             }
                         });
                     },
-                    toggleHabit: function (id, date) {
+                    setHabit: function (id, date, n) {
+    S.change(function (s) {
+        var hb = byId(s.habits, id);
+        if (hb) setHabitCount(hb, date, n);
+    });
+},
+toggleHabit: function (id, date) {
                         S.change(function (s) {
                             var hb = byId(s.habits, id);
                             if (!hb) return;
-                            if (hb.log[date]) delete hb.log[date];
-                            else hb.log[date] = 1;
+                            if (hb.target) setHabitCount(hb, date, habitCountOn(hb, date) + 1);
+else if (hb.log[date]) delete hb.log[date];
+else hb.log[date] = 1;
                         });
                     },
                 };
@@ -21636,8 +21673,13 @@
                                                   type: "button",
                                                   role: "checkbox",
                                                   "aria-checked": String(on),
-                                                  "aria-label": hb.name,
-                                                  "data-fk": "hb-" + hb.id,
+                                                  "aria-label": hb.target
+    ? hb.name + ", " + habitCountOn(hb, t) + " of " + hb.target + ". Add one"
+    : hb.name,
+title: hb.target
+    ? habitCountOn(hb, t) + " / " + hb.target + " " + (hb.unit || "") + " (tap to add 1)"
+    : null,
+"data-fk": "hb-" + hb.id,
                                                   onclick: function () {
                                                       A.act.toggleHabit(
                                                           hb.id,
@@ -21658,9 +21700,10 @@
                                                       "Open " + hb.name,
                                                   onclick: function () {
                                                       ui.habitEdit = {
-                                                          id: hb.id,
-                                                          name: hb.name,
-                                                          days: hb.days.length
+                                                          id: hb.id, name: hb.name,
+target: hb.target || "",
+unit: hb.unit || "",
+days: hb.days.length
                                                               ? hb.days.slice()
                                                               : [
                                                                     0, 1, 2, 3,
@@ -27817,7 +27860,9 @@
                         days: hb.days.length ? hb.days : [0, 1, 2, 3, 4, 5, 6],
                     });
                 }
-                function habitGrid(hb) {
+                var newNum = { target: "", unit: "" };
+ui.numDay = ui.numDay || {};
+function habitGrid(hb) {
                     var t = A.today(),
                         ws = A.profile().weekStart,
                         start = D.addDays(D.startOfWeek(t, ws), -15 * 7),
@@ -27828,14 +27873,15 @@
                         for (w = 0; w < 16; w++)
                             (function (d) {
                                 /* days before the habit existed are left clearly blank: they are neither done nor missed */
-                                var on = !!hb.log[d],
-                                    future = d > t,
+                                var count = hb.target ? habitCountOn(hb, d) : 0,
+on = hb.target ? count > 0 : !!hb.log[d],
+future = d > t,
                                     sched = D.scheduled(hb, d),
                                     before = !on && !future && d < hb.created;
                                 cells.push(
                                     h(
-                                        "button.hcell" +
-                                            (on ? ".on" : "") +
+                                        "button.hcell" + (on ? (hb.target ? ".lv" + habitLevel(count, hb.target) : ".on") : "") +
+(hb.target && d === (ui.numDay[hb.id] || t) ? ".picked" : "") +
                                             (future ? ".future" : "") +
                                             (before
                                                 ? ".before"
@@ -27852,8 +27898,9 @@
                                                 D.label(d, null, {
                                                     plain: true,
                                                 }) +
-                                                (on
-                                                    ? ": done"
+                                                (hb.target && !future
+    ? ": " + count + " / " + hb.target + " " + (hb.unit || "")
+    : on ? ": done"
                                                     : future
                                                       ? ""
                                                       : before
@@ -27866,14 +27913,18 @@
                                                     plain: true,
                                                     long: true,
                                                 }) +
-                                                (on
-                                                    ? ", done"
+                                                (hb.target
+    ? ", " + count + " of " + hb.target
+    : on ? ", done"
                                                     : before
                                                       ? ", before you started"
                                                       : ", not done"),
                                             onclick: function () {
-                                                A.act.toggleHabit(hb.id, d);
-                                            },
+    if (hb.target) {
+        ui.numDay[hb.id] = d;
+        A.render();
+    } else A.act.toggleHabit(hb.id, d);
+},
                                         },
                                     ),
                                 );
@@ -27887,7 +27938,65 @@
                         cells,
                     );
                 }
-                function habitRow(hb) {
+                function numberBar(hb) {
+    var t = A.today(),
+        d = ui.numDay[hb.id] || t,
+        n = habitCountOn(hb, d);
+    function step(by, label) {
+        return h("button.btn.ghost", {
+            type: "button",
+            text: by > 0 ? "+" : "\u2212",
+            "aria-label": label,
+            "data-fk": "hn" + by + hb.id,
+            onclick: function () {
+                A.act.setHabit(hb.id, d, n + by);
+            },
+        });
+    }
+    return h(
+        "div.hnum",
+        null,
+        h("span.dim", { text: d === t ? "Today" : D.label(d, null, { plain: true }) }),
+        step(-1, "One less"),
+        h("input.field", {
+            type: "number",
+            min: 0,
+            inputmode: "numeric",
+            value: String(n),
+            "aria-label": hb.name + " amount",
+            "data-fk": "hv-" + hb.id,
+            onchange: function () {
+                A.act.setHabit(hb.id, d, this.value);
+            },
+        }),
+        step(1, "One more"),
+        h("span", { text: "/ " + hb.target + " " + (hb.unit || "") }),
+    );
+}
+function numFields(o, fk, changed) {
+    function field(key, type, hint) {
+        return h("input.field", {
+            type: type,
+            min: type === "number" ? 0 : null,
+            value: String(o[key]),
+            placeholder: hint,
+            "aria-label": hint,
+            "data-fk": fk + "-" + key,
+            maxlength: 20,
+            oninput: function () {
+                o[key] = this.value;
+                if (changed) changed();
+            },
+        });
+    }
+    return h(
+        "div.hnum",
+        null,
+        field("target", "number", "Daily target (for number habits)"),
+        field("unit", "text", "Unit, like glasses"),
+    );
+}
+function habitRow(hb) {
                     var t = A.today(),
                         on = !!hb.log[t],
                         sched = D.scheduled(hb, t),
@@ -27895,9 +28004,10 @@
                         best = D.bestStreak(hb, t);
                     function openHabit() {
                         ui.habitEdit = {
-                            id: hb.id,
-                            name: hb.name,
-                            days: hb.days.length
+                            id: hb.id, name: hb.name,
+target: hb.target || "",
+unit: hb.unit || "",
+days: hb.days.length
                                 ? hb.days.slice()
                                 : [0, 1, 2, 3, 4, 5, 6],
                         };
@@ -27928,6 +28038,12 @@
                                                     e.days.length === 7
                                                         ? []
                                                         : e.days.slice().sort();
+x.target = Math.max(0, Math.round(+e.target || 0));
+x.unit = e.unit.trim();
+if (x.target)
+    Object.keys(x.counts || {}).forEach(function (d) {
+        setHabitCount(x, d, x.counts[d]);
+    });
                                             }
                                         });
                                         if (undo) A.toast("Saved", undo);
@@ -27945,7 +28061,8 @@
                                         noteHabit();
                                     },
                                 }),
-                                dayPick(
+                                numFields(e, "he", noteHabit),
+dayPick(
                                     e.days,
                                     function () {
                                         noteHabit();
@@ -28075,10 +28192,11 @@
                                 icon("pencil"),
                             ),
                         ),
-                        habitGrid(hb),
-                    );
-                }
-                function waterPanel() {
+hb.target ? numberBar(hb) : null,
+habitGrid(hb),
+);
+}
+function waterPanel() {
                     var p = A.profile(),
                         t = A.today(),
                         days = [],
@@ -28374,8 +28492,10 @@
                                                         i.focus();
                                                         return;
                                                     }
-                                                    var days =
-                                                        newDays.length === 7
+                                                    var target = Math.max(0, Math.round(+newNum.target || 0)),
+    unit = newNum.unit.trim();
+newNum.target = newNum.unit = "";
+var days = newDays.length === 7
                                                             ? []
                                                             : newDays
                                                                   .slice()
@@ -28393,17 +28513,20 @@
                                                                 id: S.uid(),
                                                                 name: v,
                                                                 days: days,
-                                                                created:
-                                                                    A.today(),
-                                                                log: {},
-                                                            });
+                                                                created: A.today(),
+log: {},
+counts: {},
+target: target,
+unit: unit,
+});
                                                         }),
                                                     );
                                                     i.focus();
                                                 },
                                             },
                                             name,
-                                            dayPick(newDays, A.render, "hnd"),
+numFields(newNum, "hna"),
+dayPick(newDays, A.render, "hnd"),
                                             h("button.btn.solid", {
                                                 type: "submit",
                                                 text: "Add habit",
